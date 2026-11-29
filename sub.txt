@@ -4380,7 +4380,7 @@
         "settings": {
           "vnext": [
             {
-              "address": "179.253.94.14",
+              "address": "179.253.94.15",
               "port": 2053,
               "users": [
                 {
@@ -5366,7 +5366,7 @@
         "settings": {
           "vnext": [
             {
-              "address": "144.31.172.137",
+              "address": "89.125.94.120",
               "port": 2053,
               "users": [
                 {
