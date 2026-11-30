@@ -1,106 +1,79 @@
 import base64
-import os
 import subprocess
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
-LAST_GOOD = ".last_good_sub.txt"
-MANUAL_SRC = "raw_sub.txt"
 
-headers_list = [
+HEADERS_LIST = [
     {"User-Agent": "HiddifyNext/2.5.7 (Android)", "x-hwid": "1234567890abcdef"},
     {"User-Agent": "Happ/2.0.0", "x-hwid": "1234567890abcdef"},
     {"User-Agent": "v2rayNG/1.8.23"},
 ]
 
-
-def prioritize_xhttp(text):
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if len(lines) <= 1 or not any("vless://" in ln or "vmess://" in ln or "trojan://" in ln or "ss://" in ln for ln in lines):
-        return text.strip()
-    xhttp_lines = [ln for ln in lines if "type=xhttp" in ln]
-    other_lines = [ln for ln in lines if "type=xhttp" not in ln]
-    return "\n".join(xhttp_lines + other_lines)
-
-def decode_if_needed(text):
-    text = text.strip()
-    if not text:
+def decode_sub(text: str) -> str:
+    cur = text.strip()
+    if not cur:
         return ""
-    cur = text
     for _ in range(2):
-        if "vless://" in cur or "vmess://" in cur or "trojan://" in cur or "ss://" in cur or '"outbounds"' in cur:
-            return cur
+        if any(k in cur for k in ("vless://", "vmess://", "trojan://", "ss://", '"outbounds"')):
+            break
         try:
-            dec = base64.b64decode(cur + "=" * (-len(cur) % 4)).decode("utf-8", errors="ignore").strip()
+            padded = cur + "=" * (-len(cur) % 4)
+            dec = base64.b64decode(padded).decode("utf-8", errors="ignore").strip()
             if dec and any(k in dec for k in ("vless://", "vmess://", "trojan://", "ss://", "://", "{", "[")):
                 cur = dec
             else:
                 break
         except Exception:
             break
-    return cur
+    return cur.strip()
 
-def fetch_with_curl(hdr):
-    cmd = ["curl", "-4", "-sS", "--connect-timeout", "5", "--max-time", "10"]
+def sort_nodes(text: str) -> str:
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) <= 1 or not any(ln.startswith(("vless://", "vmess://", "trojan://", "ss://")) for ln in lines):
+        return "\n".join(lines)
+    xhttp = [ln for ln in lines if "type=xhttp" in ln]
+    rest = [ln for ln in lines if "type=xhttp" not in ln]
+    return "\n".join(xhttp + rest)
+
+def fetch_curl(hdr: dict) -> str:
+    cmd = ["curl", "-4", "-sS", "--connect-timeout", "6", "--max-time", "12"]
     for k, v in hdr.items():
         cmd.extend(["-H", f"{k}: {v}"])
     cmd.append(SRC_URL)
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=14)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=16)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or f"curl exit {res.returncode}")
     return res.stdout.strip()
 
-def fetch_with_urllib(hdr):
+def fetch_urllib(hdr: dict) -> str:
     req = urllib.request.Request(SRC_URL, headers=hdr)
-    with urllib.request.urlopen(req, timeout=8) as resp:
+    with urllib.request.urlopen(req, timeout=10) as resp:
         return resp.read().decode("utf-8", errors="ignore").strip()
 
-fetched = ""
-
-if os.path.exists(MANUAL_SRC):
-    with open(MANUAL_SRC, encoding="utf-8") as f:
-        manual_raw = f.read().strip()
-    decoded_manual = decode_if_needed(manual_raw)
-    if decoded_manual:
-        fetched = decoded_manual
-        print("Loaded from raw_sub.txt, bytes:", len(fetched))
-
-if not fetched:
-    for hdr in headers_list:
-        ua = hdr.get("User-Agent")
-        raw = ""
+result = ""
+for hdr in HEADERS_LIST:
+    ua = hdr.get("User-Agent", "unknown")
+    raw = ""
+    try:
+        raw = fetch_curl(hdr)
+    except Exception as e1:
         try:
-            raw = fetch_with_curl(hdr)
-        except Exception as e_curl:
-            try:
-                raw = fetch_with_urllib(hdr)
-            except Exception as e_url:
-                print(f"[{ua}] fail: curl={e_curl} | urllib={e_url}")
-                continue
-        decoded = decode_if_needed(raw)
-        if decoded:
-            fetched = decoded
-            print(f"[{ua}] OK, bytes={len(fetched)}")
-            break
+            raw = fetch_urllib(hdr)
+        except Exception as e2:
+            print(f"[{ua}] fail: {e1} | {e2}")
+            continue
+    decoded = decode_sub(raw)
+    if decoded:
+        result = sort_nodes(decoded)
+        print(f"[{ua}] OK, bytes={len(result)}")
+        break
 
-if not fetched:
-    if os.path.exists(LAST_GOOD):
-        with open(LAST_GOOD, encoding="utf-8") as f:
-            cached = f.read().strip()
-        if cached:
-            cached = prioritize_xhttp(cached)
-            with open("sub.txt", "w", encoding="utf-8") as out:
-                out.write(cached + "\n")
-            print("Source unreachable; restored cached good subscription to sub.txt")
-            raise SystemExit(0)
-    print("Source unreachable; keeping existing sub.txt")
+if not result:
+    print("Source unreachable; keeping current sub.txt")
     raise SystemExit(0)
 
-with open(LAST_GOOD, "w", encoding="utf-8") as f:
-    f.write(fetched + "\n")
-
-fetched = prioritize_xhttp(fetched)
 with open("sub.txt", "w", encoding="utf-8") as f:
-    f.write(fetched + "\n")
+    f.write(result + "\n")
 
-print("Updated sub.txt directly from source, bytes:", len(fetched))
+print("Updated sub.txt, lines:", len(result.splitlines()))
