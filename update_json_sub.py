@@ -1,8 +1,10 @@
 import base64
+import os
 import subprocess
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
+EXTRA_FILE = "extra_bypass.txt"
 
 HEADERS_LIST = [
     {"User-Agent": "HiddifyNext/2.5.7 (Android)", "x-hwid": "1234567890abcdef"},
@@ -28,12 +30,28 @@ def decode_sub(text: str) -> str:
             break
     return cur.strip()
 
-def sort_nodes(text: str) -> str:
+def load_extra_nodes() -> list[str]:
+    if not os.path.exists(EXTRA_FILE):
+        return []
+    with open(EXTRA_FILE, encoding="utf-8") as f:
+        return [
+            ln.strip() for ln in f
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+
+def merge_and_sort(text: str) -> str:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if len(lines) <= 1 or not any(ln.startswith(("vless://", "vmess://", "trojan://", "ss://")) for ln in lines):
-        return "\n".join(lines)
-    xhttp = [ln for ln in lines if "type=xhttp" in ln]
-    rest = [ln for ln in lines if "type=xhttp" not in ln]
+    extra = load_extra_nodes()
+    merged = []
+    seen = set()
+    for ln in lines + extra:
+        if ln not in seen:
+            seen.add(ln)
+            merged.append(ln)
+    if len(merged) <= 1 or not any(ln.startswith(("vless://", "vmess://", "trojan://", "ss://")) for ln in merged):
+        return "\n".join(merged)
+    xhttp = [ln for ln in merged if "type=xhttp" in ln]
+    rest = [ln for ln in merged if "type=xhttp" not in ln]
     return "\n".join(xhttp + rest)
 
 def fetch_curl(hdr: dict) -> str:
@@ -65,7 +83,7 @@ for hdr in HEADERS_LIST:
             continue
     decoded = decode_sub(raw)
     if decoded:
-        result = sort_nodes(decoded)
+        result = merge_and_sort(decoded)
         print(f"[{ua}] OK, bytes={len(result)}")
         break
 
