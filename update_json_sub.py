@@ -5,6 +5,7 @@ import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
 LAST_GOOD = ".last_good_sub.txt"
+MANUAL_SRC = "raw_sub.txt"
 
 headers_list = [
     {"User-Agent": "HiddifyNext/2.5.7 (Android)", "x-hwid": "1234567890abcdef"},
@@ -46,22 +47,32 @@ def fetch_with_urllib(hdr):
         return resp.read().decode("utf-8", errors="ignore").strip()
 
 fetched = ""
-for hdr in headers_list:
-    ua = hdr.get("User-Agent")
-    raw = ""
-    try:
-        raw = fetch_with_curl(hdr)
-    except Exception as e_curl:
+
+if os.path.exists(MANUAL_SRC):
+    with open(MANUAL_SRC, encoding="utf-8") as f:
+        manual_raw = f.read().strip()
+    decoded_manual = decode_if_needed(manual_raw)
+    if decoded_manual:
+        fetched = decoded_manual
+        print("Loaded from raw_sub.txt, bytes:", len(fetched))
+
+if not fetched:
+    for hdr in headers_list:
+        ua = hdr.get("User-Agent")
+        raw = ""
         try:
-            raw = fetch_with_urllib(hdr)
-        except Exception as e_url:
-            print(f"[{ua}] fail: curl={e_curl} | urllib={e_url}")
-            continue
-    decoded = decode_if_needed(raw)
-    if decoded:
-        fetched = decoded
-        print(f"[{ua}] OK, bytes={len(fetched)}")
-        break
+            raw = fetch_with_curl(hdr)
+        except Exception as e_curl:
+            try:
+                raw = fetch_with_urllib(hdr)
+            except Exception as e_url:
+                print(f"[{ua}] fail: curl={e_curl} | urllib={e_url}")
+                continue
+        decoded = decode_if_needed(raw)
+        if decoded:
+            fetched = decoded
+            print(f"[{ua}] OK, bytes={len(fetched)}")
+            break
 
 if not fetched:
     if os.path.exists(LAST_GOOD):
