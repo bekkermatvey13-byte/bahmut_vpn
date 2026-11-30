@@ -1,8 +1,10 @@
 import base64
+import os
 import subprocess
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
+EXTRA_SUBS_FILE = "extra_subs.txt"
 
 HEADERS_LIST = [
     {"User-Agent": "HiddifyNext/2.5.7 (Android)", "x-hwid": "1234567890abcdef"},
@@ -36,52 +38,82 @@ def is_real_sub(decoded: str) -> bool:
         return False
     return True
 
-def fetch_curl(hdr: dict) -> str:
+def fetch_url_raw(url: str, hdr: dict) -> str:
     cmd = ["curl", "-4", "-sS", "--connect-timeout", "6", "--max-time", "12"]
     for k, v in hdr.items():
         cmd.extend(["-H", f"{k}: {v}"])
-    cmd.append(SRC_URL)
+    cmd.append(url)
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=16)
-    if res.returncode != 0:
-        raise RuntimeError(res.stderr.strip() or f"curl exit {res.returncode}")
-    return res.stdout.strip()
-
-def fetch_urllib(hdr: dict) -> str:
-    req = urllib.request.Request(SRC_URL, headers=hdr)
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    req = urllib.request.Request(url, headers=hdr)
     with urllib.request.urlopen(req, timeout=10) as resp:
         return resp.read().decode("utf-8", errors="ignore").strip()
 
-result = ""
-for hdr in HEADERS_LIST:
-    ua = hdr.get("User-Agent", "unknown")
-    raw = ""
-    try:
-        raw = fetch_curl(hdr)
-    except Exception as e1:
+def fetch_primary() -> list[str]:
+    for hdr in HEADERS_LIST:
+        ua = hdr.get("User-Agent", "unknown")
         try:
-            raw = fetch_urllib(hdr)
-        except Exception as e2:
-            print(f"[{ua}] fail: {e1} | {e2}")
+            raw = fetch_url_raw(SRC_URL, hdr)
+        except Exception as e:
+            print(f"[primary {ua}] fail: {e}")
             continue
-    decoded = decode_sub(raw)
-    if is_real_sub(decoded):
-        lines = []
-        seen = set()
-        for ln in decoded.splitlines():
-            s = ln.strip()
-            if s and "App%20not%20supported" not in s and s not in seen:
-                seen.add(s)
-                lines.append(s)
-        if lines:
-            result = "\n".join(lines)
-            print(f"[{ua}] OK, lines={len(lines)}")
-            break
+        decoded = decode_sub(raw)
+        if is_real_sub(decoded):
+            lines = [
+                ln.strip() for ln in decoded.splitlines()
+                if ln.strip() and "App%20not%20supported" not in ln
+            ]
+            if lines:
+                print(f"[primary {ua}] OK, lines={len(lines)}")
+                return lines
+    return []
 
-if not result:
-    print("Source unreachable or placeholder returned; keeping current sub.txt")
+def fetch_extra_subs() -> list[str]:
+    if not os.path.exists(EXTRA_SUBS_FILE):
+        return []
+    with open(EXTRA_SUBS_FILE, encoding="utf-8") as f:
+        entries = [
+            ln.strip() for ln in f
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+    collected = []
+    for item in entries:
+        if "://" in item and not item.startswith(("http://", "https://")):
+            collected.append(item)
+            continue
+        ok = False
+        for hdr in HEADERS_LIST:
+            try:
+                raw = fetch_url_raw(item, hdr)
+                decoded = decode_sub(raw)
+                if is_real_sub(decoded):
+                    for ln in decoded.splitlines():
+                        s = ln.strip()
+                        if s and "App%20not%20supported" not in s:
+                            collected.append(s)
+                    ok = True
+                    break
+            except Exception:
+                continue
+        if not ok:
+            print(f"[extra] fail or empty: {item[:60]}")
+    return collected
+
+primary_lines = fetch_primary()
+if not primary_lines:
+    print("Primary source unreachable or placeholder returned; keeping current sub.txt")
     raise SystemExit(0)
 
-with open("sub.txt", "w", encoding="utf-8") as f:
-    f.write(result + "\n")
+all_lines = primary_lines + fetch_extra_subs()
+deduped = []
+seen = set()
+for ln in all_lines:
+    if ln not in seen:
+        seen.add(ln)
+        deduped.append(ln)
 
-print("Updated sub.txt, lines:", len(result.splitlines()))
+with open("sub.txt", "w", encoding="utf-8") as f:
+    f.write("\n".join(deduped) + "\n")
+
+print("Updated sub.txt, lines:", len(deduped))
