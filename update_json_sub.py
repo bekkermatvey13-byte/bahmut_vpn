@@ -13,6 +13,15 @@ headers_list = [
     {"User-Agent": "v2rayNG/1.8.23"},
 ]
 
+
+def prioritize_xhttp(text):
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) <= 1 or not any("vless://" in ln or "vmess://" in ln or "trojan://" in ln or "ss://" in ln for ln in lines):
+        return text.strip()
+    xhttp_lines = [ln for ln in lines if "type=xhttp" in ln]
+    other_lines = [ln for ln in lines if "type=xhttp" not in ln]
+    return "\n".join(xhttp_lines + other_lines)
+
 def decode_if_needed(text):
     text = text.strip()
     if not text:
@@ -79,6 +88,7 @@ if not fetched:
         with open(LAST_GOOD, encoding="utf-8") as f:
             cached = f.read().strip()
         if cached:
+            cached = prioritize_xhttp(cached)
             with open("sub.txt", "w", encoding="utf-8") as out:
                 out.write(cached + "\n")
             print("Source unreachable; restored cached good subscription to sub.txt")
@@ -89,6 +99,7 @@ if not fetched:
 with open(LAST_GOOD, "w", encoding="utf-8") as f:
     f.write(fetched + "\n")
 
+fetched = prioritize_xhttp(fetched)
 with open("sub.txt", "w", encoding="utf-8") as f:
     f.write(fetched + "\n")
 
