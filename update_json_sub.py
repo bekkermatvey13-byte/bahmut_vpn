@@ -12,6 +12,11 @@ headers_list = [
     {"User-Agent": "v2rayNG/1.8.23"},
 ]
 
+BYPASS_HOSTS = {
+    "sub-edge-05-1g.whitenw.net",
+    "sub-edge-08-1g.xrent.cloud",
+}
+
 def parse_vless_entries(text):
     entries = []
     seen = set()
@@ -77,24 +82,18 @@ for hdr in headers_list:
         print("Fetch error:", e)
 
 if not fresh_entries:
-    raise SystemExit("No fresh nodes fetched")
+    print("No fresh nodes fetched; keeping existing sub.txt")
+    raise SystemExit(0)
 
 with open("sub.txt", encoding="utf-8") as f:
     old_data = json.load(f)
 
 protected_profiles = old_data[:2]
-protected_endpoints = set()
-for p in protected_profiles:
-    for ob in p.get("outbounds", []):
-        if isinstance(ob, dict) and ob.get("protocol") == "vless":
-            for vn in ob.get("settings", {}).get("vnext", []):
-                protected_endpoints.add((vn.get("address"), int(vn.get("port", 0))))
-
 template = copy.deepcopy(old_data[2] if len(old_data) > 2 else old_data[1])
 built_profiles = list(protected_profiles)
 
 for entry in fresh_entries:
-    if (entry["address"], entry["port"]) in protected_endpoints:
+    if entry["address"] in BYPASS_HOSTS:
         continue
 
     prof = copy.deepcopy(template)
