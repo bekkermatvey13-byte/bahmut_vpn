@@ -1,6 +1,7 @@
 import base64
 import os
 import subprocess
+import urllib.parse
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
@@ -30,35 +31,49 @@ def decode_sub(text: str) -> str:
             break
     return cur.strip()
 
-def sort_source_nodes(lines: list[str]) -> list[str]:
-    if len(lines) <= 1 or not any(ln.startswith(("vless://", "vmess://", "trojan://", "ss://")) for ln in lines):
-        return lines
-    xhttp = [ln for ln in lines if "type=xhttp" in ln]
-    rest = [ln for ln in lines if "type=xhttp" not in ln]
-    return xhttp + rest
+def tune_vless_xhttp(uri: str, idx: int) -> str:
+    if not uri.startswith("vless://") or "type=xhttp" not in uri:
+        return uri
+    base_and_frag = uri.split("#", 1)[0]
+    if "?" not in base_and_frag:
+        return f"{base_and_frag}#%E2%9A%A1%20XHTTP%20LTE%20%23{idx}"
+    head, qs = base_and_frag.split("?", 1)
+    params = urllib.parse.parse_qs(qs, keep_blank_values=True)
+    if not params.get("path", [""])[0]:
+        params["path"] = ["%2F"]
+    if not params.get("mode", [""])[0]:
+        params["mode"] = ["auto"]
+    if not params.get("fp", [""])[0]:
+        params["fp"] = ["chrome"]
+    new_qs = "&".join(f"{k}={v[0]}" for k, v in params.items())
+    tag = urllib.parse.quote(f"⚡ XHTTP LTE #{idx}")
+    return f"{head}?{new_qs}#{tag}"
 
-def load_two_bypass_nodes() -> list[str]:
+def load_extra_nodes() -> list[str]:
     if not os.path.exists(EXTRA_FILE):
         return []
     with open(EXTRA_FILE, encoding="utf-8") as f:
-        nodes = [
+        return [
             ln.strip() for ln in f
             if ln.strip() and not ln.strip().startswith("#")
-        ]
-    return nodes[:2]
+        ][:2]
 
 def build_sub(decoded_text: str) -> str:
-    source_lines = [ln.strip() for ln in decoded_text.splitlines() if ln.strip()]
-    sorted_source = sort_source_nodes(source_lines)
-    bypass_two = load_two_bypass_nodes()
+    lines = [ln.strip() for ln in decoded_text.splitlines() if ln.strip()]
+    xhttp_raw = [ln for ln in lines if "type=xhttp" in ln]
+    rest_raw = [ln for ln in lines if "type=xhttp" not in ln]
 
-    merged = []
+    tuned_xhttp = [tune_vless_xhttp(ln, i + 1) for i, ln in enumerate(xhttp_raw)]
+    extra = load_extra_nodes()
+    pool = (tuned_xhttp + extra) if tuned_xhttp else (rest_raw + extra)
+
+    out = []
     seen = set()
-    for ln in sorted_source + bypass_two:
+    for ln in pool:
         if ln not in seen:
             seen.add(ln)
-            merged.append(ln)
-    return "\n".join(merged)
+            out.append(ln)
+    return "\n".join(out)
 
 def fetch_curl(hdr: dict) -> str:
     cmd = ["curl", "-4", "-sS", "--connect-timeout", "6", "--max-time", "12"]
