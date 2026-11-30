@@ -30,29 +30,35 @@ def decode_sub(text: str) -> str:
             break
     return cur.strip()
 
-def load_extra_nodes() -> list[str]:
+def sort_source_nodes(lines: list[str]) -> list[str]:
+    if len(lines) <= 1 or not any(ln.startswith(("vless://", "vmess://", "trojan://", "ss://")) for ln in lines):
+        return lines
+    xhttp = [ln for ln in lines if "type=xhttp" in ln]
+    rest = [ln for ln in lines if "type=xhttp" not in ln]
+    return xhttp + rest
+
+def load_two_bypass_nodes() -> list[str]:
     if not os.path.exists(EXTRA_FILE):
         return []
     with open(EXTRA_FILE, encoding="utf-8") as f:
-        return [
+        nodes = [
             ln.strip() for ln in f
             if ln.strip() and not ln.strip().startswith("#")
         ]
+    return nodes[:2]
 
-def merge_and_sort(text: str) -> str:
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    extra = load_extra_nodes()
+def build_sub(decoded_text: str) -> str:
+    source_lines = [ln.strip() for ln in decoded_text.splitlines() if ln.strip()]
+    sorted_source = sort_source_nodes(source_lines)
+    bypass_two = load_two_bypass_nodes()
+
     merged = []
     seen = set()
-    for ln in lines + extra:
+    for ln in sorted_source + bypass_two:
         if ln not in seen:
             seen.add(ln)
             merged.append(ln)
-    if len(merged) <= 1 or not any(ln.startswith(("vless://", "vmess://", "trojan://", "ss://")) for ln in merged):
-        return "\n".join(merged)
-    xhttp = [ln for ln in merged if "type=xhttp" in ln]
-    rest = [ln for ln in merged if "type=xhttp" not in ln]
-    return "\n".join(xhttp + rest)
+    return "\n".join(merged)
 
 def fetch_curl(hdr: dict) -> str:
     cmd = ["curl", "-4", "-sS", "--connect-timeout", "6", "--max-time", "12"]
@@ -83,8 +89,8 @@ for hdr in HEADERS_LIST:
             continue
     decoded = decode_sub(raw)
     if decoded:
-        result = merge_and_sort(decoded)
-        print(f"[{ua}] OK, bytes={len(result)}")
+        result = build_sub(decoded)
+        print(f"[{ua}] OK, lines={len(result.splitlines())}")
         break
 
 if not result:
