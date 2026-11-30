@@ -1,7 +1,10 @@
 import base64
+import os
+import subprocess
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
+LAST_GOOD = ".last_good_sub.txt"
 
 headers_list = [
     {"User-Agent": "HiddifyNext/2.5.7 (Android)", "x-hwid": "1234567890abcdef"},
@@ -27,24 +30,55 @@ def decode_if_needed(text):
             break
     return cur
 
+def fetch_with_curl(hdr):
+    cmd = ["curl", "-4", "-sS", "--connect-timeout", "5", "--max-time", "8"]
+    for k, v in hdr.items():
+        cmd.extend(["-H", f"{k}: {v}"])
+    cmd.append(SRC_URL)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or f"curl exit {res.returncode}")
+    return res.stdout.strip()
+
+def fetch_with_urllib(hdr):
+    req = urllib.request.Request(SRC_URL, headers=hdr)
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        return resp.read().decode("utf-8", errors="ignore").strip()
+
 fetched = ""
 for hdr in headers_list:
+    ua = hdr.get("User-Agent")
+    raw = ""
     try:
-        req = urllib.request.Request(SRC_URL, headers=hdr)
-        raw = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", errors="ignore").strip()
-        decoded = decode_if_needed(raw)
-        if decoded:
-            fetched = decoded
-            print(f"Fetched source subscription using {hdr.get('User-Agent')}")
-            break
-    except Exception as e:
-        print("Fetch error:", e)
+        raw = fetch_with_curl(hdr)
+    except Exception as e_curl:
+        try:
+            raw = fetch_with_urllib(hdr)
+        except Exception as e_url:
+            print(f"[{ua}] timeout/error: curl={e_curl} | urllib={e_url}")
+            continue
+    decoded = decode_if_needed(raw)
+    if decoded:
+        fetched = decoded
+        print(f"[{ua}] OK, bytes={len(fetched)}")
+        break
 
 if not fetched:
-    print("No fresh subscription fetched; keeping existing sub.txt")
+    if os.path.exists(LAST_GOOD):
+        with open(LAST_GOOD, encoding="utf-8") as f:
+            cached = f.read().strip()
+        if cached:
+            with open("sub.txt", "w", encoding="utf-8") as out:
+                out.write(cached + "\n")
+            print("Source unreachable; restored cached good subscription to sub.txt")
+            raise SystemExit(0)
+    print("Source unreachable; keeping existing sub.txt")
     raise SystemExit(0)
+
+with open(LAST_GOOD, "w", encoding="utf-8") as f:
+    f.write(fetched + "\n")
 
 with open("sub.txt", "w", encoding="utf-8") as f:
     f.write(fetched + "\n")
 
-print("Wrote raw/decoded source subscription to sub.txt, bytes:", len(fetched))
+print("Updated sub.txt directly from source, bytes:", len(fetched))
