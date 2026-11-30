@@ -1,10 +1,8 @@
 import base64
-import os
 import subprocess
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
-EXTRA_FILE = "extra_bypass.txt"
 
 HEADERS_LIST = [
     {"User-Agent": "HiddifyNext/2.5.7 (Android)", "x-hwid": "1234567890abcdef"},
@@ -30,26 +28,13 @@ def decode_sub(text: str) -> str:
             break
     return cur.strip()
 
-def load_extra_nodes() -> list[str]:
-    if not os.path.exists(EXTRA_FILE):
-        return []
-    with open(EXTRA_FILE, encoding="utf-8") as f:
-        return [
-            ln.strip() for ln in f
-            if ln.strip() and not ln.strip().startswith("#")
-        ]
-
-def build_exact_sub(decoded_text: str) -> str:
-    source_lines = [ln.strip() for ln in decoded_text.splitlines() if ln.strip()]
-    extra_lines = load_extra_nodes()
-
-    merged = []
-    seen = set()
-    for ln in source_lines + extra_lines:
-        if ln not in seen:
-            seen.add(ln)
-            merged.append(ln)
-    return "\n".join(merged)
+def is_real_sub(decoded: str) -> bool:
+    lines = [ln.strip() for ln in decoded.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    if len(lines) == 1 and "App%20not%20supported" in lines[0]:
+        return False
+    return True
 
 def fetch_curl(hdr: dict) -> str:
     cmd = ["curl", "-4", "-sS", "--connect-timeout", "6", "--max-time", "12"]
@@ -79,13 +64,21 @@ for hdr in HEADERS_LIST:
             print(f"[{ua}] fail: {e1} | {e2}")
             continue
     decoded = decode_sub(raw)
-    if decoded:
-        result = build_exact_sub(decoded)
-        print(f"[{ua}] OK, lines={len(result.splitlines())}")
-        break
+    if is_real_sub(decoded):
+        lines = []
+        seen = set()
+        for ln in decoded.splitlines():
+            s = ln.strip()
+            if s and "App%20not%20supported" not in s and s not in seen:
+                seen.add(s)
+                lines.append(s)
+        if lines:
+            result = "\n".join(lines)
+            print(f"[{ua}] OK, lines={len(lines)}")
+            break
 
 if not result:
-    print("Source unreachable; keeping current sub.txt")
+    print("Source unreachable or placeholder returned; keeping current sub.txt")
     raise SystemExit(0)
 
 with open("sub.txt", "w", encoding="utf-8") as f:
