@@ -41,8 +41,12 @@ def parse_vless_entries(text):
             "fp": qs.get("fp", ["chrome"])[0],
             "pbk": qs.get("pbk", [""])[0],
             "sid": qs.get("sid", [""])[0],
+            "spx": qs.get("spx", ["/"])[0],
             "path": qs.get("path", ["/"])[0],
+            "host": qs.get("host", [""])[0],
             "mode": qs.get("mode", ["auto"])[0],
+            "alpn": qs.get("alpn", [""])[0],
+            "extra": qs.get("extra", [""])[0],
         })
     return entries
 
@@ -54,6 +58,8 @@ for hdr in headers_list:
         cands = [raw]
         cur = raw
         for _ in range(2):
+            if "vless://" in cur:
+                break
             try:
                 cur = base64.b64decode(cur + "=" * (-len(cur) % 4)).decode("utf-8", errors="ignore").strip()
                 cands.append(cur)
@@ -76,50 +82,88 @@ if not fresh_entries:
 with open("sub.txt", encoding="utf-8") as f:
     old_data = json.load(f)
 
-# Сохраняем первые 2 отдельных обхода без изменений
 protected_profiles = old_data[:2]
-template = old_data[2] if len(old_data) > 2 else copy.deepcopy(old_data[0])
+protected_endpoints = set()
+for p in protected_profiles:
+    for ob in p.get("outbounds", []):
+        if isinstance(ob, dict) and ob.get("protocol") == "vless":
+            for vn in ob.get("settings", {}).get("vnext", []):
+                protected_endpoints.add((vn.get("address"), int(vn.get("port", 0))))
 
+template = copy.deepcopy(old_data[2] if len(old_data) > 2 else old_data[1])
 built_profiles = list(protected_profiles)
 
 for entry in fresh_entries:
+    if (entry["address"], entry["port"]) in protected_endpoints:
+        continue
+
     prof = copy.deepcopy(template)
     prof["remarks"] = entry["name"]
 
-    new_outbounds = []
-    main_proxy_set = False
+    user_obj = {
+        "id": entry["id"],
+        "encryption": entry["encryption"],
+    }
+    if entry["flow"]:
+        user_obj["flow"] = entry["flow"]
+
+    ss = {"network": entry["type"]}
+    if entry["type"] == "tcp":
+        ss["tcpSettings"] = {}
+    elif entry["type"] == "xhttp":
+        xhttp = {"mode": entry["mode"], "path": entry["path"]}
+        if entry["host"]:
+            xhttp["host"] = entry["host"]
+        if entry["extra"]:
+            try:
+                xhttp["extra"] = json.loads(entry["extra"])
+            except Exception:
+                pass
+        ss["xhttpSettings"] = xhttp
+    elif entry["type"] == "ws":
+        ws = {"path": entry["path"]}
+        if entry["host"]:
+            ws["headers"] = {"Host": entry["host"]}
+        ss["wsSettings"] = ws
+    elif entry["type"] == "grpc":
+        ss["grpcSettings"] = {"serviceName": entry["path"].lstrip("/")}
+
+    if entry["security"] == "reality":
+        ss["security"] = "reality"
+        ss["realitySettings"] = {
+            "serverName": entry["sni"],
+            "fingerprint": entry["fp"],
+            "publicKey": entry["pbk"],
+            "shortId": entry["sid"],
+            "spiderX": entry["spx"],
+        }
+    elif entry["security"] == "tls":
+        ss["security"] = "tls"
+        tls_set = {"serverName": entry["sni"], "fingerprint": entry["fp"]}
+        if entry["alpn"]:
+            tls_set["alpn"] = [a.strip() for a in entry["alpn"].split(",") if a.strip()]
+        ss["tlsSettings"] = tls_set
+    else:
+        ss["security"] = "none"
+
+    proxy_outbound = {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+            "vnext": [
+                {
+                    "address": entry["address"],
+                    "port": entry["port"],
+                    "users": [user_obj],
+                }
+            ]
+        },
+        "streamSettings": ss,
+    }
+
+    new_outbounds = [proxy_outbound]
     for ob in prof.get("outbounds", []):
-        if isinstance(ob, dict) and ob.get("protocol") == "vless":
-            if not main_proxy_set:
-                ob_copy = copy.deepcopy(ob)
-                ob_copy["tag"] = "proxy"
-                vnext = ob_copy.get("settings", {}).get("vnext", [])
-                if vnext:
-                    vnext[0]["address"] = entry["address"]
-                    vnext[0]["port"] = entry["port"]
-                    users = vnext[0].get("users", [])
-                    if users:
-                        users[0]["id"] = entry["id"]
-                        users[0]["encryption"] = entry["encryption"]
-                        users[0]["flow"] = entry["flow"]
-                ss = ob_copy.setdefault("streamSettings", {})
-                ss["network"] = entry["type"]
-                if entry["type"] == "xhttp":
-                    ss["xhttpSettings"] = {"mode": entry["mode"], "host": "", "path": entry["path"]}
-                elif entry["type"] == "ws":
-                    ss["wsSettings"] = {"path": entry["path"], "headers": {}}
-                if entry["security"] == "reality":
-                    ss["security"] = "reality"
-                    ss["realitySettings"] = {
-                        "serverName": entry["sni"],
-                        "fingerprint": entry["fp"],
-                        "publicKey": entry["pbk"],
-                        "shortId": entry["sid"],
-                        "spiderX": "/",
-                    }
-                new_outbounds.append(ob_copy)
-                main_proxy_set = True
-        else:
+        if isinstance(ob, dict) and ob.get("protocol") != "vless":
             new_outbounds.append(ob)
 
     prof["outbounds"] = new_outbounds
