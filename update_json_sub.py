@@ -1,7 +1,6 @@
 import base64
 import os
 import subprocess
-import urllib.parse
 import urllib.request
 
 SRC_URL = "https://us-east.bltscdn.com/v2/500d14b8-801e-437f-96b1-af08d9bc54af"
@@ -31,24 +30,6 @@ def decode_sub(text: str) -> str:
             break
     return cur.strip()
 
-def tune_vless_xhttp(uri: str, idx: int) -> str:
-    if not uri.startswith("vless://") or "type=xhttp" not in uri:
-        return uri
-    base_and_frag = uri.split("#", 1)[0]
-    if "?" not in base_and_frag:
-        return f"{base_and_frag}#%E2%9A%A1%20XHTTP%20LTE%20%23{idx}"
-    head, qs = base_and_frag.split("?", 1)
-    params = urllib.parse.parse_qs(qs, keep_blank_values=True)
-    if not params.get("path", [""])[0]:
-        params["path"] = ["%2F"]
-    if not params.get("mode", [""])[0]:
-        params["mode"] = ["auto"]
-    if not params.get("fp", [""])[0]:
-        params["fp"] = ["chrome"]
-    new_qs = "&".join(f"{k}={v[0]}" for k, v in params.items())
-    tag = urllib.parse.quote(f"⚡ XHTTP LTE #{idx}")
-    return f"{head}?{new_qs}#{tag}"
-
 def load_extra_nodes() -> list[str]:
     if not os.path.exists(EXTRA_FILE):
         return []
@@ -56,24 +37,19 @@ def load_extra_nodes() -> list[str]:
         return [
             ln.strip() for ln in f
             if ln.strip() and not ln.strip().startswith("#")
-        ][:2]
+        ]
 
-def build_sub(decoded_text: str) -> str:
-    lines = [ln.strip() for ln in decoded_text.splitlines() if ln.strip()]
-    xhttp_raw = [ln for ln in lines if "type=xhttp" in ln]
-    rest_raw = [ln for ln in lines if "type=xhttp" not in ln]
+def build_exact_sub(decoded_text: str) -> str:
+    source_lines = [ln.strip() for ln in decoded_text.splitlines() if ln.strip()]
+    extra_lines = load_extra_nodes()
 
-    tuned_xhttp = [tune_vless_xhttp(ln, i + 1) for i, ln in enumerate(xhttp_raw)]
-    extra = load_extra_nodes()
-    pool = (tuned_xhttp + extra) if tuned_xhttp else (rest_raw + extra)
-
-    out = []
+    merged = []
     seen = set()
-    for ln in pool:
+    for ln in source_lines + extra_lines:
         if ln not in seen:
             seen.add(ln)
-            out.append(ln)
-    return "\n".join(out)
+            merged.append(ln)
+    return "\n".join(merged)
 
 def fetch_curl(hdr: dict) -> str:
     cmd = ["curl", "-4", "-sS", "--connect-timeout", "6", "--max-time", "12"]
@@ -104,7 +80,7 @@ for hdr in HEADERS_LIST:
             continue
     decoded = decode_sub(raw)
     if decoded:
-        result = build_sub(decoded)
+        result = build_exact_sub(decoded)
         print(f"[{ua}] OK, lines={len(result.splitlines())}")
         break
 
