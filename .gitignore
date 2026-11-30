@@ -1,0 +1,3 @@
+__pycache__/
+cron_update.log
+.last_good_sub.txt
