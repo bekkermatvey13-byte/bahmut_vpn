@@ -12,12 +12,6 @@ headers_list = [
     {"User-Agent": "v2rayNG/1.8.23"},
 ]
 
-proxies_list = [
-    ("http://127.0.0.1:10809", "http://127.0.0.1:10809"),
-    ("socks5h://127.0.0.1:10808", "socks5h://127.0.0.1:10808"),
-    (None, None),
-]
-
 def decode_if_needed(text):
     text = text.strip()
     if not text:
@@ -36,10 +30,8 @@ def decode_if_needed(text):
             break
     return cur
 
-def fetch_with_curl(hdr, proxy_url):
+def fetch_with_curl(hdr):
     cmd = ["curl", "-4", "-sS", "--connect-timeout", "5", "--max-time", "10"]
-    if proxy_url:
-        cmd.extend(["-x", proxy_url])
     for k, v in hdr.items():
         cmd.extend(["-H", f"{k}: {v}"])
     cmd.append(SRC_URL)
@@ -48,36 +40,27 @@ def fetch_with_curl(hdr, proxy_url):
         raise RuntimeError(res.stderr.strip() or f"curl exit {res.returncode}")
     return res.stdout.strip()
 
-def fetch_with_urllib(hdr, http_proxy):
-    opener = urllib.request.build_opener()
-    if http_proxy:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": http_proxy, "https": http_proxy})
-        )
+def fetch_with_urllib(hdr):
     req = urllib.request.Request(SRC_URL, headers=hdr)
-    with opener.open(req, timeout=8) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         return resp.read().decode("utf-8", errors="ignore").strip()
 
 fetched = ""
-for proxy_curl, proxy_url in proxies_list:
-    p_label = proxy_curl or "DIRECT"
-    for hdr in headers_list:
-        ua = hdr.get("User-Agent")
-        raw = ""
+for hdr in headers_list:
+    ua = hdr.get("User-Agent")
+    raw = ""
+    try:
+        raw = fetch_with_curl(hdr)
+    except Exception as e_curl:
         try:
-            raw = fetch_with_curl(hdr, proxy_curl)
-        except Exception as e_curl:
-            try:
-                raw = fetch_with_urllib(hdr, proxy_url)
-            except Exception as e_url:
-                print(f"[{p_label} | {ua}] fail: curl={e_curl} | urllib={e_url}")
-                continue
-        decoded = decode_if_needed(raw)
-        if decoded:
-            fetched = decoded
-            print(f"[{p_label} | {ua}] OK, bytes={len(fetched)}")
-            break
-    if fetched:
+            raw = fetch_with_urllib(hdr)
+        except Exception as e_url:
+            print(f"[{ua}] fail: curl={e_curl} | urllib={e_url}")
+            continue
+    decoded = decode_if_needed(raw)
+    if decoded:
+        fetched = decoded
+        print(f"[{ua}] OK, bytes={len(fetched)}")
         break
 
 if not fetched:
